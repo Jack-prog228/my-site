@@ -1,0 +1,1314 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { BookOpen, Check, X, Plus, Trash2, Tag, Play, LayoutGrid, AlertCircle, Clock, Brain, Calendar, Inbox, Smile, ArrowRight, RefreshCw, Mic, RotateCcw } from 'lucide-react';
+
+// --- 常量定义：记忆曲线间隔 (毫秒) ---
+const MEMORY_INTERVALS = [
+  0,                      // 阶段0: 立即/错误 (Initial)
+  5 * 60 * 1000,          // 阶段1: 5分钟后
+  30 * 60 * 1000,         // 阶段2: 30分钟后
+  12 * 60 * 60 * 1000,    // 阶段3: 12小时后
+  24 * 60 * 60 * 1000,    // 阶段4: 1天后
+  2 * 24 * 60 * 60 * 1000, // 阶段5: 2天后
+  4 * 24 * 60 * 60 * 1000, // 阶段6: 4天后
+  7 * 24 * 60 * 60 * 1000, // 阶段7: 7天后
+  15 * 24 * 60 * 60 * 1000 // 阶段8: 15天后 (毕业)
+];
+
+// --- 辅助函数：格式化剩余时间 ---
+const formatTimeLeft = (timestamp) => {
+  const diff = timestamp - Date.now();
+  if (diff <= 0) return '立即';
+  const minutes = Math.floor(diff / 60000);
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+
+  if (days > 0) return `${days}天后`;
+  if (hours > 0) return `${hours}小时后`;
+  return `${minutes + 1}分钟后`;
+};
+
+// --- 子组件定义 ---
+
+const BrowseView = ({ 
+  items, 
+  mistakeRecords, 
+  selectedTag, 
+  setSelectedTag, 
+  allTags, 
+  startPractice, 
+  deleteItem, 
+  isAdding, 
+  setIsAdding, 
+  newItem, 
+  setNewItem, 
+  handleAddItem,
+  handleResetData
+}) => {
+  
+  const dueCount = useMemo(() => {
+    const now = Date.now();
+    return Object.values(mistakeRecords).filter(r => r.nextReview <= now).length;
+  }, [mistakeRecords]);
+
+  const filteredItems = useMemo(() => {
+    if (selectedTag === '全部') return items;
+    if (selectedTag === 'mistakes') {
+      const mistakeIds = Object.keys(mistakeRecords).map(Number);
+      let mistakes = items.filter(item => mistakeIds.includes(item.id));
+      mistakes.sort((a, b) => {
+        const timeA = mistakeRecords[a.id]?.nextReview || 0;
+        const timeB = mistakeRecords[b.id]?.nextReview || 0;
+        return timeA - timeB;
+      });
+      return mistakes;
+    }
+    return items.filter(item => item.tags.includes(selectedTag));
+  }, [items, selectedTag, mistakeRecords]);
+
+  // 提取事件处理函数，避免JSX解析错误
+  const toggleAdding = () => setIsAdding(!isAdding);
+  const onStartComprehensive = () => startPractice('comprehensive');
+
+  return (
+    <div className="space-y-6">
+      {/* 顶部控制栏 */}
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-4 rounded-xl shadow-sm border border-slate-100">
+        <div className="flex items-center gap-2">
+          <BookOpen className="text-blue-600 w-6 h-6" />
+          <div>
+            <h2 className="text-xl font-bold text-slate-800">智能生词本</h2>
+            <p className="text-xs text-slate-400">B1 Preliminary Vocabulary</p>
+          </div>
+          <span className="text-sm text-slate-500 bg-slate-100 px-2 py-1 rounded-full ml-2">
+            共 {items.length} 词
+          </span>
+        </div>
+        
+        <div className="flex flex-wrap gap-2">
+           <button
+            onClick={handleResetData}
+            className="flex items-center gap-2 px-3 py-2 bg-red-50 text-red-600 rounded-lg hover:bg-red-100 transition-colors text-xs font-medium"
+            title="清空缓存并重置所有数据"
+          >
+            <RotateCcw className="w-3 h-3" /> 重置数据
+          </button>
+           <button
+            onClick={toggleAdding}
+            className="flex items-center gap-2 px-4 py-2 bg-green-50 text-green-700 rounded-lg hover:bg-green-100 transition-colors font-medium text-sm"
+          >
+            <Plus className="w-4 h-4" /> 添加生词
+          </button>
+          <button
+            onClick={onStartComprehensive}
+            className="flex items-center gap-2 px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 shadow-md hover:shadow-lg transition-all font-medium"
+          >
+            <Play className="w-4 h-4" /> 综合默写
+          </button>
+        </div>
+      </div>
+
+      {/* 添加面板 */}
+      {isAdding && (
+        <div className="bg-white p-6 rounded-xl shadow-md border border-green-100 animate-in fade-in slide-in-from-top-4">
+          <h3 className="font-bold text-slate-700 mb-4">录入新词</h3>
+          <div className="grid grid-cols-1 md:grid-cols-5 gap-4 mb-4">
+            <input
+              placeholder="单词 (如: Apple)"
+              className="p-3 border rounded-lg focus:ring-2 focus:ring-green-500 outline-none"
+              value={newItem.word}
+              onChange={e => setNewItem({...newItem, word: e.target.value})}
+            />
+            <input
+              placeholder="音标 (不带斜杠, 如: ˈæp.əl)"
+              className="p-3 border rounded-lg focus:ring-2 focus:ring-green-500 outline-none"
+              value={newItem.ipa}
+              onChange={e => setNewItem({...newItem, ipa: e.target.value})}
+            />
+            <input
+              placeholder="词性 (如: n.)"
+              className="p-3 border rounded-lg focus:ring-2 focus:ring-green-500 outline-none"
+              value={newItem.pos}
+              onChange={e => setNewItem({...newItem, pos: e.target.value})}
+            />
+            <input
+              placeholder="释义 (如: 苹果)"
+              className="p-3 border rounded-lg focus:ring-2 focus:ring-green-500 outline-none"
+              value={newItem.meaning}
+              onChange={e => setNewItem({...newItem, meaning: e.target.value})}
+            />
+            <input
+              placeholder="标签 (如: 水果,食物)"
+              className="p-3 border rounded-lg focus:ring-2 focus:ring-green-500 outline-none"
+              value={newItem.tags}
+              onChange={e => setNewItem({...newItem, tags: e.target.value})}
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button onClick={() => setIsAdding(false)} className="px-4 py-2 text-slate-500 hover:bg-slate-50 rounded-lg">取消</button>
+            <button onClick={handleAddItem} className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700">确认添加</button>
+          </div>
+        </div>
+      )}
+
+      <div className="flex flex-col md:flex-row gap-6">
+        {/* 左侧：分类导航 */}
+        <div className="w-full md:w-64 flex-shrink-0">
+          <div className="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden sticky top-4">
+            <div className="p-4 border-b border-slate-50 bg-slate-50/50">
+              <h3 className="font-semibold text-slate-700 flex items-center gap-2">
+                <LayoutGrid className="w-4 h-4" /> 分类筛选
+              </h3>
+            </div>
+            <div className="p-2 max-h-[calc(100vh-200px)] overflow-y-auto custom-scrollbar">
+              <button
+                onClick={() => setSelectedTag('全部')}
+                className={`w-full text-left px-4 py-3 rounded-lg text-sm mb-1 flex justify-between items-center transition-all ${
+                  selectedTag === '全部' ? 'bg-blue-50 text-blue-700 font-medium' : 'text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <span>全部单词</span>
+                <span className="bg-white/50 px-2 py-0.5 rounded text-xs text-slate-400">{items.length}</span>
+              </button>
+
+              <button
+                onClick={() => setSelectedTag('mistakes')}
+                className={`w-full text-left px-4 py-3 rounded-lg text-sm mb-1 flex justify-between items-center transition-all ${
+                  selectedTag === 'mistakes' ? 'bg-orange-50 text-orange-700 font-medium ring-1 ring-orange-200' : 'text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <Brain className={`w-4 h-4 ${selectedTag === 'mistakes' ? 'text-orange-500' : 'text-slate-400'}`} />
+                  智能错题本
+                </span>
+                <div className="flex gap-1">
+                  {dueCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-full text-xs bg-red-500 text-white font-bold shadow-sm animate-pulse">
+                      {dueCount}
+                    </span>
+                  )}
+                  <span className={`px-2 py-0.5 rounded-full text-xs ${Object.keys(mistakeRecords).length > 0 ? 'bg-orange-100 text-orange-600' : 'bg-slate-100 text-slate-400'}`}>
+                    {Object.keys(mistakeRecords).length}
+                  </span>
+                </div>
+              </button>
+              
+              <div className="my-2 border-t border-slate-100 mx-2"></div>
+
+              {allTags.map(tag => {
+                const count = items.filter(i => i.tags.includes(tag)).length;
+                return (
+                  <button
+                    key={tag}
+                    onClick={() => setSelectedTag(tag)}
+                    className={`group w-full text-left px-4 py-3 rounded-lg text-sm mb-1 flex justify-between items-center transition-all ${
+                      selectedTag === tag ? 'bg-blue-50 text-blue-700 font-medium' : 'text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Tag className={`w-3 h-3 ${selectedTag === tag ? 'fill-blue-300' : 'text-slate-300'}`} />
+                      {tag}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="bg-slate-100 group-hover:bg-white px-2 py-0.5 rounded-full text-xs text-slate-400">{count}</span>
+                      {selectedTag === tag && (
+                        <Play 
+                          onClick={(e) => { e.stopPropagation(); startPractice('category', tag); }}
+                          className="w-4 h-4 text-blue-500 hover:text-blue-700 cursor-pointer" 
+                          title="只默写此分类"
+                        />
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* 右侧：单词列表 */}
+        <div className="flex-1">
+          <div className="bg-white rounded-xl shadow-sm border border-slate-100 min-h-[400px]">
+            <div className="p-4 border-b border-slate-50 flex flex-col sm:flex-row justify-between items-center gap-3">
+               <div className="flex flex-col">
+                 <h3 className="font-bold text-slate-700 flex items-center gap-2 text-lg">
+                   {selectedTag === '全部' ? '所有单词' : selectedTag === 'mistakes' ? <span className="text-orange-600 flex items-center gap-2"><Brain className="w-5 h-5"/> 智能记忆错题本</span> : `${selectedTag}分类`}
+                 </h3>
+                 {selectedTag === 'mistakes' && (
+                   <span className="text-xs text-slate-400 mt-1">
+                     基于艾宾浩斯记忆曲线，红色为今日需复习
+                   </span>
+                 )}
+               </div>
+
+               {selectedTag !== '全部' && filteredItems.length > 0 && (
+                  <button 
+                    onClick={() => startPractice(selectedTag === 'mistakes' ? 'mistakes' : 'category', selectedTag)}
+                    className={`text-sm hover:underline flex items-center gap-2 px-4 py-2 rounded-lg transition-colors font-medium shadow-sm ${
+                      selectedTag === 'mistakes' 
+                        ? (dueCount > 0 ? 'bg-red-500 text-white hover:bg-red-600' : 'bg-orange-100 text-orange-700 hover:bg-orange-200') 
+                        : 'bg-blue-50 text-blue-600 hover:bg-blue-100'
+                    }`}
+                  >
+                    <Play className="w-4 h-4" /> 
+                    {selectedTag === 'mistakes' 
+                      ? (dueCount > 0 ? `复习今日任务 (${dueCount})` : '提前复习') 
+                      : '默写此分类'}
+                  </button>
+               )}
+            </div>
+            
+            <div className="divide-y divide-slate-50">
+              {filteredItems.length === 0 ? (
+                <div className="p-12 text-center text-slate-400 flex flex-col items-center">
+                  {selectedTag === 'mistakes' ? (
+                     <Smile className="w-12 h-12 text-green-300 mb-2" />
+                  ) : (
+                     <Inbox className="w-12 h-12 text-slate-300 mb-2" />
+                  )}
+                  {selectedTag === 'mistakes' ? '太棒了！所有错题都已掌握。' : '该分类下暂无单词'}
+                </div>
+              ) : (
+                filteredItems.map(item => {
+                  const record = mistakeRecords[item.id];
+                  const isMistakeView = selectedTag === 'mistakes';
+                  const isDue = record && record.nextReview <= Date.now();
+
+                  return (
+                    <div key={item.id} className={`p-4 hover:bg-slate-50 transition-colors group flex justify-between items-center ${isMistakeView && isDue ? 'bg-red-50/30' : ''}`}>
+                      <div className="flex-1">
+                        <div className="flex items-center gap-3 mb-1">
+                          <span className="font-bold text-lg text-slate-800">{item.word}</span>
+                          
+                          {/* 列表页显示音标 (自动添加斜杠) */}
+                          {item.ipa && <span className="text-sm font-mono text-slate-500">/{item.ipa}/</span>}
+                          
+                          {/* 列表页显示词性 */}
+                          {item.pos && <span className="text-sm font-mono text-slate-400 italic bg-slate-50 px-1.5 rounded">{item.pos}</span>}
+                          
+                          <span className="text-slate-600">{item.meaning}</span>
+                          
+                          {isMistakeView && record && (
+                            <div className="flex items-center gap-2 ml-2">
+                              {isDue ? (
+                                <span className="text-xs bg-red-100 text-red-600 px-2 py-0.5 rounded font-bold flex items-center gap-1">
+                                  <Clock className="w-3 h-3" /> 立即复习
+                                </span>
+                              ) : (
+                                <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded flex items-center gap-1">
+                                  <Calendar className="w-3 h-3" /> {formatTimeLeft(record.nextReview)}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                        
+                        <div className="flex items-center gap-3">
+                          <div className="flex gap-2">
+                            {item.tags.map(tag => (
+                              <span key={tag} className="text-xs px-2 py-0.5 bg-slate-100 text-slate-500 rounded border border-slate-200">
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                          
+                          {isMistakeView && record && (
+                            <div className="flex items-center gap-1 ml-2" title={`记忆阶段: ${record.stage}`}>
+                              <span className="text-xs text-slate-400">Lv.{record.stage}</span>
+                              <div className="w-20 h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                                <div 
+                                  className={`h-full rounded-full transition-all ${record.stage < 2 ? 'bg-red-400' : record.stage < 5 ? 'bg-yellow-400' : 'bg-green-500'}`} 
+                                  style={{width: `${(record.stage / (MEMORY_INTERVALS.length - 1)) * 100}%`}}
+                                ></div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      
+                      <button 
+                        onClick={() => deleteItem(item.id)}
+                        className="p-2 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-full opacity-0 group-hover:opacity-100 transition-all"
+                      >
+                        {isMistakeView ? <Check className="w-4 h-4" /> : <Trash2 className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const PracticeView = ({ 
+  practiceQueue, 
+  currentIndex, 
+  userInput, 
+  setUserInput, 
+  submitAnswer, 
+  handleNext, 
+  feedback, 
+  showAnswer, 
+  setShowAnswer, 
+  setView,
+  practiceMode 
+}) => {
+  const currentItem = practiceQueue[currentIndex];
+  const progress = Math.round(((currentIndex) / practiceQueue.length) * 100);
+
+  const onKeyDown = (e) => {
+    if (e.key === 'Enter') {
+      if (feedback) {
+        handleNext(); 
+      } else {
+        submitAnswer(); 
+      }
+    }
+  };
+
+  return (
+    <div className="max-w-2xl mx-auto py-8">
+      <div className="mb-6 flex justify-between items-center text-slate-500 text-sm">
+        <span>进度: {currentIndex + 1} / {practiceQueue.length}</span>
+        <button onClick={() => setView('browse')} className="hover:text-slate-800">退出练习</button>
+      </div>
+
+      <div className="h-2 bg-slate-100 rounded-full mb-8 overflow-hidden">
+        <div className="h-full bg-blue-500 transition-all duration-300" style={{ width: `${progress}%` }}></div>
+      </div>
+
+      <div className="bg-white rounded-2xl shadow-lg border border-slate-100 overflow-hidden relative">
+        <div className="p-12 text-center pb-24"> 
+          <div className="text-sm font-medium text-slate-400 mb-4 uppercase tracking-wider">请默写单词</div>
+          
+          <h1 className="text-4xl font-bold text-slate-800 mb-3">{currentItem.meaning}</h1>
+          
+          {/* 默写页面显示词性和音标 */}
+          <div className="flex justify-center gap-3 mb-8">
+            {currentItem.pos && (
+              <div className="bg-slate-50 text-slate-500 font-mono italic px-3 py-1 rounded-lg border border-slate-100 text-lg">
+                {currentItem.pos}
+              </div>
+            )}
+            {currentItem.ipa && (
+              <div className="bg-slate-50 text-slate-600 font-mono px-3 py-1 rounded-lg border border-slate-100 text-lg flex items-center gap-1">
+                <Mic className="w-4 h-4 text-slate-400" /> /{currentItem.ipa}/
+              </div>
+            )}
+          </div>
+          
+          {!showAnswer ? (
+            <div className="max-w-xs mx-auto space-y-4">
+              <input
+                autoFocus
+                type="text"
+                value={userInput}
+                onChange={e => setUserInput(e.target.value)}
+                onKeyDown={onKeyDown}
+                disabled={!!feedback} 
+                className={`w-full text-center text-xl p-3 border-b-2 outline-none bg-transparent placeholder-slate-300 transition-colors ${
+                  feedback 
+                    ? (feedback.isCorrect ? 'border-green-500 text-green-600' : 'border-red-500 text-red-600') 
+                    : 'border-slate-200 focus:border-blue-500'
+                }`}
+                placeholder="输入单词..."
+                autoComplete="off"
+              />
+              
+              {!feedback && (
+                <>
+                  <button 
+                    onClick={() => submitAnswer()}
+                    className="w-full py-3 bg-blue-600 text-white rounded-xl font-medium shadow-md hover:bg-blue-700 hover:shadow-lg transition-all"
+                  >
+                    确定
+                  </button>
+                  <button 
+                    onClick={() => setShowAnswer(true)}
+                    className="text-slate-400 hover:text-slate-600 text-sm"
+                  >
+                    我想不起来了 (查看答案)
+                  </button>
+                </>
+              )}
+            </div>
+          ) : (
+            <div className="animate-in zoom-in-95 duration-200">
+              <div className="mb-6">
+                <div className="text-3xl font-bold text-blue-600 mb-2">{currentItem.word}</div>
+                <div className="flex justify-center gap-2">
+                   {currentItem.tags.map(t => <span key={t} className="text-xs bg-slate-100 px-2 py-1 rounded text-slate-500">{t}</span>)}
+                </div>
+              </div>
+              
+              {!feedback && (
+                <div className="flex justify-center gap-4">
+                  <button 
+                    onClick={() => submitAnswer(false)} 
+                    className="flex items-center gap-2 px-6 py-2 bg-red-50 text-red-600 rounded-lg hover:bg-red-100 border border-red-200"
+                  >
+                    <X className="w-4 h-4" /> 记错了
+                  </button>
+                  <button 
+                    onClick={() => submitAnswer(true)} 
+                    className="flex items-center gap-2 px-6 py-2 bg-green-50 text-green-600 rounded-lg hover:bg-green-100 border border-green-200"
+                  >
+                    <Check className="w-4 h-4" /> 记对了
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 反馈弹层 */}
+        {feedback && (
+          <div className={`absolute bottom-0 left-0 right-0 p-6 border-t animate-in slide-in-from-bottom-10 ${feedback.isCorrect ? 'bg-green-50 border-green-100' : 'bg-red-50 border-red-100'}`}>
+            <div className="flex justify-between items-center">
+              <div className="flex items-center gap-4">
+                <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${feedback.isCorrect ? 'bg-green-100 text-green-600' : 'bg-red-100 text-red-600'}`}>
+                  {feedback.isCorrect ? <Check className="w-6 h-6" /> : <X className="w-6 h-6" />}
+                </div>
+                <div>
+                  <h3 className={`font-bold text-lg ${feedback.isCorrect ? 'text-green-800' : 'text-red-800'}`}>
+                    {feedback.isCorrect ? '回答正确！' : '正确答案：' + feedback.correctWord}
+                  </h3>
+                  <div className={`text-sm flex items-center gap-1 ${feedback.isCorrect ? 'text-green-600' : 'text-red-600'}`}>
+                    <Calendar className="w-3 h-3" /> 下次复习: {feedback.nextReviewStr}
+                  </div>
+                </div>
+              </div>
+              <button 
+                onClick={handleNext}
+                className={`px-6 py-2.5 rounded-lg text-white font-medium shadow-sm transition-all flex items-center gap-2 ${feedback.isCorrect ? 'bg-green-600 hover:bg-green-700' : 'bg-red-600 hover:bg-red-700'}`}
+                autoFocus 
+              >
+                继续 <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {!feedback && (
+          <div className="bg-slate-50 p-4 text-center text-xs text-slate-400 border-t border-slate-100 flex justify-center items-center gap-2">
+             {practiceMode === 'mistakes' && <Brain className="w-3 h-3" />}
+             {practiceMode === 'mistakes' 
+               ? '智能记忆复习模式：答对升级，答错降级' 
+               : practiceMode === 'mixed' ? '当前模式：综合去重默写' : '当前模式：分类专项训练'}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const ResultView = ({ results, setView, startPractice, retryMistakes }) => (
+  <div className="max-w-2xl mx-auto py-8">
+    <div className="bg-white rounded-2xl shadow-lg border border-slate-100 overflow-hidden">
+      <div className="p-8 text-center border-b border-slate-50">
+        <div className="w-16 h-16 bg-blue-50 text-blue-600 rounded-full flex items-center justify-center mx-auto mb-4">
+          <Check className="w-8 h-8" />
+        </div>
+        <h2 className="text-2xl font-bold text-slate-800 mb-2">练习完成!</h2>
+        <p className="text-slate-500">
+          正确率: <span className="font-bold text-slate-800">{Math.round((results.correct.length / (results.correct.length + results.wrong.length)) * 100) || 0}%</span>
+        </p>
+      </div>
+
+      <div className="p-6">
+        {results.wrong.length > 0 && (
+          <div className="mb-8">
+            <h3 className="font-bold text-red-600 mb-4 flex items-center gap-2">
+              <Brain className="w-5 h-5" /> 记忆曲线已重置 ({results.wrong.length})
+              <span className="text-xs text-red-400 font-normal ml-auto">下次复习: 立即</span>
+            </h3>
+            <div className="space-y-3">
+              {results.wrong.map((item, idx) => (
+                <div key={idx} className="flex justify-between items-center p-3 bg-red-50 rounded-lg border border-red-100">
+                  <div>
+                    <div className="font-bold text-slate-800">{item.word}</div>
+                    <div className="text-sm text-slate-500">
+                      {item.pos && <span className="font-mono text-slate-400 mr-1">{item.pos}</span>}
+                      {item.ipa && <span className="font-mono text-slate-400 mr-1">/{item.ipa}/</span>}
+                      {item.meaning}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                     <div className="text-xs text-red-400">你的拼写</div>
+                     <div className="text-sm font-mono text-red-600 line-through decoration-red-300">{item.userInputs || '(未填写)'}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {results.correct.length > 0 && (
+          <div>
+            <h3 className="font-bold text-green-600 mb-4 flex items-center gap-2">
+              <Calendar className="w-5 h-5" /> 记忆阶段已提升 ({results.correct.length})
+            </h3>
+            <div className="grid grid-cols-2 gap-3">
+              {results.correct.map((item, idx) => (
+                <div key={idx} className="p-2 bg-green-50 rounded border border-green-100 text-center text-sm">
+                  <span className="font-medium text-green-800">{item.word}</span>
+                  <span className="text-green-600 ml-2 text-xs">{item.meaning}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+      
+      <div className="p-4 bg-slate-50 border-t border-slate-100 flex justify-center gap-4">
+        <button 
+          onClick={() => setView('browse')} 
+          className="px-6 py-2 text-slate-600 hover:bg-white hover:shadow rounded-lg transition-all"
+        >
+          返回列表
+        </button>
+        <button 
+          onClick={() => {
+            if (results.wrong.length > 0) {
+               retryMistakes();
+            } else {
+              startPractice('comprehensive');
+            }
+          }} 
+          className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 shadow transition-all"
+        >
+          {results.wrong.length > 0 ? '只重测本次错误' : '再来一组综合'}
+        </button>
+      </div>
+    </div>
+  </div>
+);
+
+// --- 主组件 ---
+
+const App = () => {
+  // --- 初始数据 ---
+  const initialData = [
+     { id: 1, word: 'black', meaning: '黑色', pos: 'adj., n.', ipa: 'blæk', tags: ['颜色'] },
+     { id: 2, word: 'blue', meaning: '蓝色', pos: 'adj., n.', ipa: 'bluː', tags: ['颜色'] },
+     { id: 3, word: 'brown', meaning: '棕色', pos: 'adj., n.', ipa: 'braʊn', tags: ['颜色'] },
+     { id: 4, word: 'dark', meaning: '深色的', pos: 'adj.', ipa: 'dɑːk', tags: ['颜色'] },
+     { id: 5, word: 'gold', meaning: '金色', pos: 'n., adj.', ipa: 'ɡəʊld', tags: ['颜色'] },
+     { id: 6, word: 'golden', meaning: '金色的', pos: 'adj.', ipa: 'ˈɡəʊl.dən', tags: ['颜色'] },
+     { id: 7, word: 'gray', meaning: '灰色', pos: 'adj., n.', ipa: 'ɡreɪ', tags: ['颜色'] },
+     { id: 8, word: 'green', meaning: '绿色', pos: 'adj., n.', ipa: 'ɡriːn', tags: ['颜色'] },
+     { id: 9, word: 'grey', meaning: '灰色', pos: 'adj., n.', ipa: 'ɡreɪ', tags: ['颜色'] },
+     { id: 10, word: 'light', meaning: '浅色的', pos: 'adj.', ipa: 'laɪt', tags: ['颜色'] },
+     { id: 11, word: 'orange', meaning: '橙色', pos: 'n., adj.', ipa: 'ˈɒr.ɪndʒ', tags: ['颜色'] },
+     { id: 12, word: 'pale', meaning: '淡的；苍白的', pos: 'adj.', ipa: 'peɪl', tags: ['颜色'] },
+     { id: 13, word: 'pink', meaning: '粉色', pos: 'n., adj.', ipa: 'pɪŋk', tags: ['颜色'] },
+     { id: 14, word: 'purple', meaning: '紫色', pos: 'adj., n.', ipa: 'ˈpɜː.pəl', tags: ['颜色'] },
+     { id: 15, word: 'red', meaning: '红色', pos: 'adj., n.', ipa: 'red', tags: ['颜色'] },
+     { id: 16, word: 'silver', meaning: '银色', pos: 'n., adj.', ipa: 'ˈsɪl.vər', tags: ['颜色'] },
+     { id: 17, word: 'white', meaning: '白色', pos: 'adj., n.', ipa: 'waɪt', tags: ['颜色'] },
+     { id: 18, word: 'yellow', meaning: '黄色', pos: 'adj., n.', ipa: 'ˈjel.əʊ', tags: ['颜色'] },
+     { id: 19, word: 'backpack', meaning: '背包', pos: 'n.', ipa: 'ˈbæk.pæk', tags: ['服装与配饰'] },
+     { id: 20, word: 'bag', meaning: '包', pos: 'n.', ipa: 'bæɡ', tags: ['服装与配饰'] },
+     { id: 21, word: 'belt', meaning: '腰带', pos: 'n.', ipa: 'belt', tags: ['服装与配饰'] },
+     { id: 22, word: 'blouse', meaning: '女式衬衫', pos: 'n.', ipa: 'blaʊz', tags: ['服装与配饰'] },
+     { id: 23, word: 'boot', meaning: '靴子', pos: 'n.', ipa: 'buːt', tags: ['服装与配饰'] },
+     { id: 24, word: 'bracelet', meaning: '手镯', pos: 'n.', ipa: 'ˈbreɪ.slət', tags: ['服装与配饰'] },
+     { id: 25, word: 'button', meaning: '纽扣', pos: 'n.', ipa: 'ˈbʌt.ən', tags: ['服装与配饰'] },
+     { id: 26, word: 'cap', meaning: '便帽', pos: 'n.', ipa: 'kæp', tags: ['服装与配饰'] },
+     { id: 27, word: 'chain', meaning: '链条', pos: 'n.', ipa: 'tʃeɪn', tags: ['服装与配饰'] },
+     { id: 28, word: 'clothes', meaning: '衣服', pos: 'n.', ipa: 'kləʊðz', tags: ['服装与配饰'] },
+     { id: 29, word: 'clothing', meaning: '服装', pos: 'n.', ipa: 'ˈkləʊ.ðɪŋ', tags: ['服装与配饰'] },
+     { id: 30, word: 'coat', meaning: '外套', pos: 'n.', ipa: 'kəʊt', tags: ['服装与配饰'] },
+     { id: 31, word: 'collar', meaning: '衣领', pos: 'n.', ipa: 'ˈkɒl.ər', tags: ['服装与配饰'] },
+     { id: 32, word: 'costume', meaning: '戏服', pos: 'n.', ipa: 'ˈkɒs.tjuːm', tags: ['服装与配饰'] },
+     { id: 33, word: 'cotton', meaning: '棉', pos: 'n.', ipa: 'ˈkɒt.ən', tags: ['服装与配饰'] },
+     { id: 34, word: 'dress', meaning: '连衣裙', pos: 'n., v.', ipa: 'dres', tags: ['服装与配饰'] },
+     { id: 35, word: 'earring', meaning: '耳环', pos: 'n.', ipa: 'ˈɪə.rɪŋ', tags: ['服装与配饰'] },
+     { id: 36, word: 'fashion', meaning: '时尚', pos: 'n.', ipa: 'ˈfæʃ.ən', tags: ['服装与配饰'] },
+     { id: 37, word: 'fasten', meaning: '系紧', pos: 'v.', ipa: 'ˈfɑː.sən', tags: ['服装与配饰'] },
+     { id: 38, word: 'fit', meaning: '合身', pos: 'v.', ipa: 'fɪt', tags: ['服装与配饰'] },
+     { id: 39, word: 'fold', meaning: '折叠', pos: 'v.', ipa: 'fəʊld', tags: ['服装与配饰'] },
+     { id: 40, word: 'get dressed', meaning: '穿衣服', pos: 'phr v.', ipa: 'ɡet drest', tags: ['服装与配饰'] },
+     { id: 41, word: 'glasses', meaning: '眼镜', pos: 'n.', ipa: 'ˈɡlɑː.sɪz', tags: ['服装与配饰'] },
+     { id: 42, word: 'glove', meaning: '手套', pos: 'n.', ipa: 'ɡlʌv', tags: ['服装与配饰'] },
+     { id: 43, word: 'go', meaning: '搭配', pos: 'v.', ipa: 'ɡəʊ', tags: ['服装与配饰'] },
+     { id: 44, word: 'go together', meaning: '相配', pos: 'phr v.', ipa: 'ɡəʊ təˈɡeð.ər', tags: ['服装与配饰'] },
+     { id: 45, word: 'go with', meaning: '搭配', pos: 'phr v.', ipa: 'ɡəʊ wɪð', tags: ['服装与配饰'] },
+     { id: 46, word: 'handbag', meaning: '手提包', pos: 'n.', ipa: 'ˈhænd.bæɡ', tags: ['服装与配饰'] },
+     { id: 47, word: 'handkerchief', meaning: '手帕', pos: 'n.', ipa: 'ˈhæŋ.kə.tʃiːf', tags: ['服装与配饰'] },
+     { id: 48, word: 'hat', meaning: '帽子', pos: 'n.', ipa: 'hæt', tags: ['服装与配饰'] },
+     { id: 49, word: 'hoodie', meaning: '连帽衫', pos: 'n.', ipa: 'ˈhʊd.i', tags: ['服装与配饰'] },
+     { id: 50, word: 'jacket', meaning: '夹克', pos: 'n.', ipa: 'ˈdʒæk.ɪt', tags: ['服装与配饰'] },
+     { id: 51, word: 'jeans', meaning: '牛仔裤', pos: 'n.', ipa: 'dʒiːnz', tags: ['服装与配饰'] },
+     { id: 52, word: 'jewellery', meaning: '珠宝', pos: 'n.', ipa: 'ˈdʒuː.əl.ri', tags: ['服装与配饰'] },
+     { id: 53, word: 'jewelry', meaning: '珠宝', pos: 'n.', ipa: 'ˈdʒuː.əl.ri', tags: ['服装与配饰'] },
+     { id: 54, word: 'jumper', meaning: '套头衫', pos: 'n.', ipa: 'ˈdʒʌm.pər', tags: ['服装与配饰'] },
+     { id: 55, word: 'kit', meaning: '成套装备', pos: 'n.', ipa: 'kɪt', tags: ['服装与配饰'] },
+     { id: 56, word: 'knit', meaning: '编织', pos: 'v.', ipa: 'nɪt', tags: ['服装与配饰'] },
+     { id: 57, word: 'label', meaning: '标签', pos: 'n.', ipa: 'ˈleɪ.bəl', tags: ['服装与配饰'] },
+     { id: 58, word: 'laundry', meaning: '待洗衣物', pos: 'n.', ipa: 'ˈlɔːn.dri', tags: ['服装与配饰'] },
+     { id: 59, word: 'leather', meaning: '皮革', pos: 'n.', ipa: 'ˈleð.ər', tags: ['服装与配饰'] },
+     { id: 60, word: 'make-up', meaning: '化妆品', pos: 'n.', ipa: 'ˈmeɪk.ʌp', tags: ['服装与配饰'] },
+     { id: 61, word: 'match', meaning: '相配', pos: 'v.', ipa: 'mætʃ', tags: ['服装与配饰'] },
+     { id: 62, word: 'material', meaning: '材料', pos: 'n.', ipa: 'məˈtɪə.ri.əl', tags: ['服装与配饰'] },
+     { id: 63, word: 'necklace', meaning: '项链', pos: 'n.', ipa: 'ˈnek.ləs', tags: ['服装与配饰'] },
+     { id: 64, word: 'old-fashioned', meaning: '过时的', pos: 'adj.', ipa: 'ˌəʊldˈfæʃ.ənd', tags: ['服装与配饰'] },
+     { id: 65, word: 'pants', meaning: '裤子', pos: 'n.', ipa: 'pænts', tags: ['服装与配饰'] },
+     { id: 66, word: 'pattern', meaning: '图案', pos: 'n.', ipa: 'ˈpæt.ən', tags: ['服装与配饰'] },
+     { id: 67, word: 'perfume', meaning: '香水', pos: 'n.', ipa: 'ˈpɜː.fjuːm', tags: ['服装与配饰'] },
+     { id: 68, word: 'plastic', meaning: '塑料', pos: 'n., adj.', ipa: 'ˈplæs.tɪk', tags: ['服装与配饰'] },
+     { id: 69, word: 'pocket', meaning: '口袋', pos: 'n.', ipa: 'ˈpɒk.ɪt', tags: ['服装与配饰'] },
+     { id: 70, word: 'pullover', meaning: '套头毛衣', pos: 'n.', ipa: 'ˈpʊlˌəʊ.vər', tags: ['服装与配饰'] },
+     { id: 71, word: 'purse', meaning: '钱包', pos: 'n.', ipa: 'pɜːs', tags: ['服装与配饰'] },
+     { id: 72, word: 'put on', meaning: '穿上', pos: 'phr v.', ipa: 'pʊt ɒn', tags: ['服装与配饰'] },
+     { id: 73, word: 'raincoat', meaning: '雨衣', pos: 'n.', ipa: 'ˈreɪn.kəʊt', tags: ['服装与配饰'] },
+     { id: 74, word: 'ring', meaning: '戒指', pos: 'n.', ipa: 'rɪŋ', tags: ['服装与配饰'] },
+     { id: 75, word: 'sandal', meaning: '凉鞋', pos: 'n.', ipa: 'ˈsæn.dəl', tags: ['服装与配饰'] },
+     { id: 76, word: 'scarf', meaning: '围巾', pos: 'n.', ipa: 'skɑːf', tags: ['服装与配饰'] },
+     { id: 77, word: 'shirt', meaning: '衬衫', pos: 'n.', ipa: 'ʃɜːt', tags: ['服装与配饰'] },
+     { id: 78, word: 'shoe', meaning: '鞋', pos: 'n.', ipa: 'ʃuː', tags: ['服装与配饰'] },
+     { id: 79, word: 'shorts', meaning: '短裤', pos: 'n.', ipa: 'ʃɔːts', tags: ['服装与配饰'] },
+     { id: 80, word: 'silk', meaning: '丝绸', pos: 'n.', ipa: 'sɪlk', tags: ['服装与配饰'] },
+     { id: 81, word: 'size', meaning: '尺码', pos: 'n.', ipa: 'saɪz', tags: ["服装与配饰"] },
+     { id: 82, word: 'skirt', meaning: '裙子', pos: 'n.', ipa: 'skɜːt', tags: ['服装与配饰'] },
+     { id: 83, word: 'sleeve', meaning: '袖子', pos: 'n.', ipa: 'sliːv', tags: ['服装与配饰'] },
+     { id: 84, word: 'sleeveless', meaning: '无袖的', pos: 'adj.', ipa: 'ˈsliːv.ləs', tags: ['服装与配饰'] },
+     { id: 85, word: 'socks', meaning: '袜子', pos: 'n.', ipa: 'sɒks', tags: ["服装与配饰"] },
+     { id: 86, word: 'stripe', meaning: '条纹', pos: 'n.', ipa: 'straɪp', tags: ["服装与配饰"] },
+     { id: 87, word: 'suit', meaning: '套装', pos: 'n.', ipa: 'suːt', tags: ["服装与配饰"] },
+     { id: 88, word: 'sunglasses', meaning: '太阳镜', pos: 'n.', ipa: 'ˈsʌnˌɡlɑː.sɪz', tags: ["服装与配饰"] },
+     { id: 89, word: 'sweater', meaning: '毛衣', pos: 'n.', ipa: 'ˈswet.ər', tags: ["服装与配饰"] },
+     { id: 90, word: 'sweatshirt', meaning: '运动衫', pos: 'n.', ipa: 'ˈswet.ʃɜːt', tags: ["服装与配饰"] },
+     { id: 91, word: 'swimming', meaning: '游泳(衣)', pos: 'n.', ipa: 'ˈswɪm.ɪŋ', tags: ["服装与配饰"] },
+     { id: 92, word: 'swimsuit', meaning: '泳衣', pos: 'n.', ipa: 'ˈswɪm.suːt', tags: ["服装与配饰"] },
+     { id: 93, word: 'T-shirt', meaning: 'T恤', pos: 'n.', ipa: 'ˈtiː.ʃɜːt', tags: ["服装与配饰"] },
+     { id: 94, word: 'take off', meaning: '脱下', pos: 'phr v.', ipa: 'teɪk ɒf', tags: ["服装与配饰"] },
+     { id: 95, word: 'tie', meaning: '领带', pos: 'n.', ipa: 'taɪ', tags: ["服装与配饰"] },
+     { id: 96, word: 'tights', meaning: '裤袜', pos: 'n.', ipa: 'taɪts', tags: ["服装与配饰"] },
+     { id: 97, word: 'tracksuit', meaning: '运动服', pos: 'n.', ipa: 'ˈtræk.suːt', tags: ["服装与配饰"] },
+     { id: 98, word: 'trainers', meaning: '运动鞋', pos: 'n.', ipa: 'ˈtreɪ.nəz', tags: ["服装与配饰"] },
+     { id: 99, word: 'trousers', meaning: '裤子', pos: 'n.', ipa: 'ˈtraʊ.zəz', tags: ["服装与配饰"] },
+     { id: 100, word: 'try on', meaning: '试穿', pos: 'phr v.', ipa: 'traɪ ɒn', tags: ["服装与配饰"] },
+     { id: 101, word: 'umbrella', meaning: '雨伞', pos: 'n.', ipa: 'ʌmˈbrel.ə', tags: ["服装与配饰"] },
+     { id: 102, word: 'underpants', meaning: '内裤', pos: 'n.', ipa: 'ˈʌn.də.pænts', tags: ["服装与配饰"] },
+     { id: 103, word: 'underwear', meaning: '内衣', pos: 'n.', ipa: 'ˈʌn.də.weər', tags: ["服装与配饰"] },
+     { id: 104, word: 'undress', meaning: '脱衣服', pos: 'v.', ipa: 'ʌnˈdres', tags: ["服装与配饰"] },
+     { id: 105, word: 'uniform', meaning: '制服', pos: 'n.', ipa: 'ˈjuː.nɪ.fɔːm', tags: ["服装与配饰"] },
+     { id: 106, word: 'wallet', meaning: '钱包', pos: 'n.', ipa: 'ˈwɒl.ɪt', tags: ["服装与配饰"] },
+     { id: 107, word: 'watch', meaning: '手表', pos: 'n.', ipa: 'wɒtʃ', tags: ["服装与配饰"] },
+     { id: 108, word: 'wear', meaning: '穿', pos: 'v.', ipa: 'weər', tags: ["服装与配饰"] },
+     { id: 109, word: 'wear out', meaning: '磨损', pos: 'phr v.', ipa: 'weər aʊt', tags: ["服装与配饰"] },
+     { id: 110, word: 'wet suit', meaning: '潜水服', pos: 'n.', ipa: 'ˈwet.suːt', tags: ["服装与配饰"] },
+     { id: 111, word: 'wetsuit', meaning: '潜水服', pos: 'n.', ipa: 'ˈwet.suːt', tags: ["服装与配饰"] },
+     { id: 112, word: 'wool', meaning: '羊毛', pos: 'n.', ipa: 'wʊl', tags: ["服装与配饰"] },
+     { id: 113, word: 'woollen', meaning: '羊毛的', pos: 'adj.', ipa: 'ˈwʊl.ən', tags: ["服装与配饰"] },
+     { id: 114, word: '@', meaning: '@（电子邮箱地址符号）', pos: 'sym.', ipa: 'æt', tags: ['通讯与技术'] },
+     { id: 115, word: 'CD', meaning: '光盘', pos: 'n.', ipa: 'ˌsiːˈdiː', tags: ['通讯与技术'] },
+     { id: 116, word: 'CD player', meaning: 'CD播放机', pos: 'n.', ipa: 'ˌsiːˈdiː ˌpleɪ.ər', tags: ['通讯与技术'] },
+     { id: 117, word: 'DVD', meaning: '数码多功能光盘', pos: 'n.', ipa: 'ˌdiː.viːˈdiː', tags: ['通讯与技术'] },
+     { id: 118, word: 'DVD player', meaning: 'DVD播放机', pos: 'n.', ipa: 'ˌdiː.viːˈdiː ˌpleɪ.ər', tags: ['通讯与技术'] },
+     { id: 119, word: 'IT', meaning: '信息技术', pos: 'n.', ipa: 'ˌaɪˈtiː', tags: ['通讯与技术'] },
+     { id: 120, word: 'PC', meaning: '个人电脑', pos: 'n.', ipa: 'ˌpiːˈsiː', tags: ['通讯与技术'] },
+     { id: 121, word: 'access', meaning: '进入；接入', pos: 'n., v.', ipa: 'ˈæk.ses', tags: ['通讯与技术'] },
+     { id: 122, word: 'address', meaning: '地址', pos: 'n.', ipa: 'əˈdres', tags: ['通讯与技术'] },
+     { id: 123, word: 'app', meaning: '应用程序', pos: 'n.', ipa: 'æp', tags: ['通讯与技术'] },
+     { id: 124, word: 'at', meaning: '在...（电子邮箱地址中）', pos: 'prep.', ipa: 'æt', tags: ['通讯与技术'] },
+     { id: 125, word: 'blog', meaning: '博客', pos: 'n.', ipa: 'blɒɡ', tags: ['通讯与技术'] },
+     { id: 126, word: 'blogger', meaning: '博主', pos: 'n.', ipa: 'ˈblɒɡ.ər', tags: ['通讯与技术'] },
+     { id: 127, word: 'by post', meaning: '通过邮寄', pos: 'phr.', ipa: 'baɪ pəʊst', tags: ['通讯与技术'] },
+     { id: 128, word: 'calculator', meaning: '计算器', pos: 'n.', ipa: 'ˈkæl.kjə.leɪ.tər', tags: ['通讯与技术'] },
+     { id: 129, word: 'call', meaning: '打电话', pos: 'v.', ipa: 'kɔːl', tags: ['通讯与技术'] },
+     { id: 130, word: 'call back', meaning: '回电话', pos: 'phr v.', ipa: 'kɔːl bæk', tags: ['通讯与技术'] },
+     { id: 131, word: 'cell phone', meaning: '手机', pos: 'n.', ipa: 'ˈsel ˌfəʊn', tags: ['通讯与技术'] },
+     { id: 132, word: 'chat', meaning: '聊天', pos: 'n., v.', ipa: 'tʃæt', tags: ['通讯与技术'] },
+     { id: 133, word: 'chat room', meaning: '聊天室', pos: 'n.', ipa: 'ˈtʃæt.ruːm', tags: ['通讯与技术'] },
+     { id: 134, word: 'click', meaning: '点击', pos: 'v.', ipa: 'klɪk', tags: ['通讯与技术'] },
+     { id: 135, word: 'comment', meaning: '评论', pos: 'n., v.', ipa: 'ˈkɒm.ent', tags: ['通讯与技术'] },
+     { id: 136, word: 'computer', meaning: '电脑', pos: 'n.', ipa: 'kəmˈpjuː.tər', tags: ['通讯与技术'] },
+     { id: 137, word: 'connect', meaning: '连接', pos: 'v.', ipa: 'kəˈnekt', tags: ['通讯与技术'] },
+     { id: 138, word: 'connection', meaning: '连接', pos: 'n.', ipa: 'kəˈnek.ʃən', tags: ['通讯与技术'] },
+     { id: 139, word: 'data', meaning: '数据', pos: 'n.', ipa: 'ˈdeɪ.tə', tags: ['通讯与技术'] },
+     { id: 140, word: 'delete', meaning: '删除', pos: 'v.', ipa: 'dɪˈliːt', tags: ['通讯与技术'] },
+     { id: 141, word: 'dial', meaning: '拨号', pos: 'v.', ipa: 'daɪəl', tags: ['通讯与技术'] },
+     { id: 142, word: 'dial up', meaning: '拨号上网', pos: 'phr v.', ipa: 'daɪəl ʌp', tags: ['通讯与技术'] },
+     { id: 143, word: 'digital', meaning: '数字的', pos: 'adj.', ipa: 'ˈdɪdʒ.ɪ.təl', tags: ['通讯与技术'] },
+     { id: 144, word: 'digital camera', meaning: '数码相机', pos: 'n.', ipa: 'ˌdɪdʒ.ɪ.təl ˈkæm.rə', tags: ['通讯与技术'] },
+     { id: 145, word: 'disc', meaning: '磁盘；光盘', pos: 'n.', ipa: 'dɪsk', tags: ['通讯与技术'] },
+     { id: 146, word: 'disk', meaning: '磁盘', pos: 'n.', ipa: 'dɪsk', tags: ['通讯与技术'] },
+     { id: 147, word: 'dot', meaning: '点', pos: 'n.', ipa: 'dɒt', tags: ['通讯与技术'] },
+     { id: 148, word: 'download', meaning: '下载', pos: 'n., v.', ipa: 'ˌdaʊnˈləʊd', tags: ['通讯与技术'] },
+     { id: 149, word: 'drag', meaning: '拖拽', pos: 'v.', ipa: 'dræɡ', tags: ['通讯与技术'] },
+     { id: 150, word: 'electronic', meaning: '电子的', pos: 'adj.', ipa: 'ˌel.ekˈtrɒn.ɪk', tags: ['通讯与技术'] },
+     { id: 151, word: 'electronics', meaning: '电子学；电子设备', pos: 'n.', ipa: 'ˌel.ekˈtrɒn.ɪks', tags: ['通讯与技术'] },
+     { id: 152, word: 'email', meaning: '电子邮件', pos: 'n., v.', ipa: 'ˈiː.meɪl', tags: ['通讯与技术'] },
+     { id: 153, word: 'engaged', meaning: '占线的', pos: 'adj.', ipa: 'ɪnˈɡeɪdʒd', tags: ['通讯与技术'] },
+     { id: 154, word: 'enter', meaning: '输入；进入', pos: 'v.', ipa: 'ˈen.tər', tags: ['通讯与技术'] },
+     { id: 155, word: 'envelope', meaning: '信封', pos: 'n.', ipa: 'ˈen.və.ləʊp', tags: ['通讯与技术'] },
+     { id: 156, word: 'equipment', meaning: '设备', pos: 'n.', ipa: 'ɪˈkwɪp.mənt', tags: ['通讯与技术'] },
+     { id: 157, word: 'fax', meaning: '传真', pos: 'n., v.', ipa: 'fæks', tags: ['通讯与技术'] },
+     { id: 158, word: 'file', meaning: '文件', pos: 'n.', ipa: 'faɪl', tags: ['通讯与技术'] },
+     { id: 159, word: 'hang up', meaning: '挂断', pos: 'phr v.', ipa: 'hæŋ ʌp', tags: ['通讯与技术'] },
+     { id: 160, word: 'hardware', meaning: '硬件', pos: 'n.', ipa: 'ˈhɑːd.weər', tags: ['通讯与技术'] },
+     { id: 161, word: 'headline', meaning: '标题', pos: 'n.', ipa: 'ˈhed.laɪn', tags: ['通讯与技术'] },
+     { id: 162, word: 'homepage', meaning: '主页', pos: 'n.', ipa: 'ˈhəʊm.peɪdʒ', tags: ['通讯与技术'] },
+     { id: 163, word: 'install', meaning: '安装', pos: 'v.', ipa: 'ɪnˈstɔːl', tags: ['通讯与技术'] },
+     { id: 164, word: 'internet', meaning: '互联网', pos: 'n.', ipa: 'ˈɪn.tə.net', tags: ['通讯与技术'] },
+     { id: 165, word: 'invent', meaning: '发明', pos: 'v.', ipa: 'ɪnˈvent', tags: ['通讯与技术'] },
+     { id: 166, word: 'invention', meaning: '发明', pos: 'n.', ipa: 'ɪnˈven.ʃən', tags: ['通讯与技术'] },
+     { id: 167, word: 'keyboard', meaning: '键盘', pos: 'n.', ipa: 'ˈkiː.bɔːd', tags: ['通讯与技术'] },
+     { id: 168, word: 'laptop', meaning: '笔记本电脑', pos: 'n.', ipa: 'ˈlæp.tɒp', tags: ['通讯与技术'] },
+     { id: 169, word: 'machine', meaning: '机器', pos: 'n.', ipa: 'məˈʃiːn', tags: ['通讯与技术'] },
+     { id: 170, word: 'message', meaning: '消息', pos: 'n.', ipa: 'ˈmes.ɪdʒ', tags: ['通讯与技术'] },
+     { id: 171, word: 'microphone', meaning: '麦克风', pos: 'n.', ipa: 'ˈmaɪ.krə.fəʊn', tags: ['通讯与技术'] },
+     { id: 172, word: 'mobile phone', meaning: '手机', pos: 'n.', ipa: 'ˌməʊ.baɪl ˈfəʊn', tags: ['通讯与技术'] },
+     { id: 173, word: 'mouse', meaning: '鼠标', pos: 'n.', ipa: 'maʊs', tags: ['通讯与技术'] },
+     { id: 174, word: 'mouse mat', meaning: '鼠标垫', pos: 'n.', ipa: 'ˈmaʊs ˌmæt', tags: ['通讯与技术'] },
+     { id: 175, word: 'net', meaning: '网络', pos: 'n.', ipa: 'net', tags: ['通讯与技术'] },
+     { id: 176, word: 'online', meaning: '在线的', pos: 'adj., adv.', ipa: 'ˌɒnˈlaɪn', tags: ['通讯与技术'] },
+     { id: 177, word: 'operator', meaning: '接线员', pos: 'n.', ipa: 'ˈɒp.ər.eɪ.tər', tags: ['通讯与技术'] },
+     { id: 178, word: 'parcel', meaning: '包裹', pos: 'n.', ipa: 'ˈpɑː.səl', tags: ['通讯与技术'] },
+     { id: 179, word: 'password', meaning: '密码', pos: 'n.', ipa: 'ˈpɑːs.wɜːd', tags: ['通讯与技术'] },
+     { id: 180, word: 'phone', meaning: '电话', pos: 'n., v.', ipa: 'fəʊn', tags: ['通讯与技术'] },
+     { id: 181, word: 'photograph', meaning: '照片', pos: 'n., v.', ipa: 'ˈfəʊ.tə.ɡrɑːf', tags: ['通讯与技术'] },
+     { id: 182, word: 'photography', meaning: '摄影', pos: 'n.', ipa: 'fəˈtɒɡ.rə.fi', tags: ['通讯与技术'] },
+     { id: 183, word: 'podcast', meaning: '播客', pos: 'n.', ipa: 'ˈpɒd.kɑːst', tags: ['通讯与技术'] },
+     { id: 184, word: 'post', meaning: '邮件；发布', pos: 'n., v.', ipa: 'pəʊst', tags: ['通讯与技术'] },
+     { id: 185, word: 'postcard', meaning: '明信片', pos: 'n.', ipa: 'ˈpəʊst.kɑːd', tags: ['通讯与技术'] },
+     { id: 186, word: 'print', meaning: '打印', pos: 'v.', ipa: 'prɪnt', tags: ['通讯与技术'] },
+     { id: 187, word: 'printer', meaning: '打印机', pos: 'n.', ipa: 'ˈprɪn.tər', tags: ['通讯与技术'] },
+     { id: 188, word: 'program', meaning: '程序', pos: 'n.', ipa: 'ˈprəʊ.ɡræm', tags: ['通讯与技术'] },
+     { id: 189, word: 'programme', meaning: '节目', pos: 'n.', ipa: 'ˈprəʊ.ɡræm', tags: ['通讯与技术'] },
+     { id: 190, word: 'reply', meaning: '回复', pos: 'n., v.', ipa: 'rɪˈplaɪ', tags: ['通讯与技术'] },
+     { id: 191, word: 'ring', meaning: '铃声；打电话', pos: 'n., v.', ipa: 'rɪŋ', tags: ['通讯与技术'] },
+     { id: 192, word: 'ring up', meaning: '打电话', pos: 'phr v.', ipa: 'rɪŋ ʌp', tags: ['通讯与技术'] },
+     { id: 193, word: 'robot', meaning: '机器人', pos: 'n.', ipa: 'ˈrəʊ.bɒt', tags: ['通讯与技术'] },
+     { id: 194, word: 'screen', meaning: '屏幕', pos: 'n.', ipa: 'skriːn', tags: ['通讯与技术'] },
+     { id: 195, word: 'server', meaning: '服务器', pos: 'n.', ipa: 'ˈsɜː.vər', tags: ['通讯与技术'] },
+     { id: 196, word: 'share', meaning: '分享', pos: 'v.', ipa: 'ʃeər', tags: ['通讯与技术'] },
+     { id: 197, word: 'sign up', meaning: '注册', pos: 'v.', ipa: 'saɪn ʌp', tags: ['通讯与技术'] },
+     { id: 198, word: 'smartphone', meaning: '智能手机', pos: 'n.', ipa: 'ˈsmɑːt.fəʊn', tags: ['通讯与技术'] },
+     { id: 199, word: 'social media', meaning: '社交媒体', pos: 'n.', ipa: 'ˌsəʊ.ʃəl ˈmiː.di.ə', tags: ['通讯与技术'] },
+     { id: 200, word: 'software', meaning: '软件', pos: 'n.', ipa: 'ˈsɒft.weər', tags: ['通讯与技术'] },
+     { id: 201, word: 'switch off', meaning: '关掉', pos: 'phr v.', ipa: 'swɪtʃ ɒf', tags: ['通讯与技术'] },
+     { id: 202, word: 'switch on', meaning: '打开', pos: 'phr v.', ipa: 'swɪtʃ ɒn', tags: ['通讯与技术'] },
+     { id: 203, word: 'talk', meaning: '交谈', pos: 'v., n.', ipa: 'tɔːk', tags: ['通讯与技术'] },
+     { id: 204, word: 'telephone', meaning: '电话', pos: 'n., v.', ipa: 'ˈtel.ɪ.fəʊn', tags: ['通讯与技术'] },
+     { id: 205, word: 'text', meaning: '文本；发短信', pos: 'n., v.', ipa: 'tekst', tags: ['通讯与技术'] },
+     { id: 206, word: 'text message', meaning: '短信', pos: 'n.', ipa: 'ˈtekst ˌmes.ɪdʒ', tags: ['通讯与技术'] },
+     { id: 207, word: 'turn off', meaning: '关掉', pos: 'phr v.', ipa: 'tɜːn ɒf', tags: ['通讯与技术'] },
+     { id: 208, word: 'turn on', meaning: '打开', pos: 'phr v.', ipa: 'tɜːn ɒn', tags: ['通讯与技术'] },
+     { id: 209, word: 'upload', meaning: '上传', pos: 'n., v.', ipa: 'ʌpˈləʊd', tags: ['通讯与技术'] },
+     { id: 210, word: 'video clip', meaning: '视频片段', pos: 'n.', ipa: 'ˈvɪd.i.əʊ klɪp', tags: ['通讯与技术'] },
+     { id: 211, word: 'volume', meaning: '音量', pos: 'n.', ipa: 'ˈvɒl.juːm', tags: ['通讯与技术'] },
+     { id: 212, word: 'web', meaning: '网络', pos: 'n.', ipa: 'web', tags: ['通讯与技术'] },
+     { id: 213, word: 'web page', meaning: '网页', pos: 'n.', ipa: 'ˈweb ˌpeɪdʒ', tags: ['通讯与技术'] },
+     { id: 214, word: 'webcam', meaning: '网络摄像头', pos: 'n.', ipa: 'ˈweb.kæm', tags: ['通讯与技术'] },
+     { id: 215, word: 'website', meaning: '网站', pos: 'n.', ipa: 'ˈweb.saɪt', tags: ['通讯与技术'] },
+     { id: 216, word: 'IT', meaning: '信息技术', pos: 'n.', ipa: 'ˌaɪˈtiː', tags: ['教育'] },
+     { id: 217, word: 'absent', meaning: '缺席的', pos: 'adj.', ipa: 'ˈæb.sənt', tags: ['教育'] },
+     { id: 218, word: 'advanced', meaning: '高级的', pos: 'adj.', ipa: 'ədˈvɑːnst', tags: ['教育'] },
+     { id: 219, word: 'arithmetic', meaning: '算术', pos: 'n.', ipa: 'əˈrɪθ.mə.tɪk', tags: ['教育'] },
+     { id: 220, word: 'art', meaning: '美术；艺术', pos: 'n.', ipa: 'ɑːt', tags: ['教育'] },
+     { id: 221, word: 'beginner', meaning: '初学者', pos: 'n.', ipa: 'bɪˈɡɪn.ər', tags: ['教育'] },
+     { id: 222, word: 'bell', meaning: '铃', pos: 'n.', ipa: 'bel', tags: ['教育'] },
+     { id: 223, word: 'biology', meaning: '生物学', pos: 'n.', ipa: 'baɪˈɒl.ə.dʒi', tags: ['教育'] },
+     { id: 224, word: 'blackboard', meaning: '黑板', pos: 'n.', ipa: 'ˈblæk.bɔːd', tags: ['教育'] },
+     { id: 225, word: 'board', meaning: '板；黑板', pos: 'n.', ipa: 'bɔːd', tags: ['教育'] },
+     { id: 226, word: 'book', meaning: '书', pos: 'n.', ipa: 'bʊk', tags: ['教育'] },
+     { id: 227, word: 'bookshelf', meaning: '书架', pos: 'n.', ipa: 'ˈbʊk.ʃelf', tags: ['教育'] },
+     { id: 228, word: 'break', meaning: '课间休息', pos: 'n.', ipa: 'breɪk', tags: ['教育'] },
+     { id: 229, word: 'break up', meaning: '放假；期末放假', pos: 'phr v.', ipa: 'breɪk ʌp', tags: ['教育'] },
+     { id: 230, word: 'certificate', meaning: '证书', pos: 'n.', ipa: 'səˈtɪf.ɪ.kət', tags: ['教育'] },
+     { id: 231, word: 'chemistry', meaning: '化学', pos: 'n.', ipa: 'ˈkem.ɪ.stri', tags: ['教育'] },
+     { id: 232, word: 'class', meaning: '班级；课', pos: 'n.', ipa: 'klɑːs', tags: ['教育'] },
+     { id: 233, word: 'classroom', meaning: '教室', pos: 'n.', ipa: 'ˈklɑːs.ruːm', tags: ['教育'] },
+     { id: 234, word: 'clever', meaning: '聪明的', pos: 'adj.', ipa: 'ˈklev.ər', tags: ['教育'] },
+     { id: 235, word: 'coach', meaning: '教练；辅导老师', pos: 'n.', ipa: 'kəʊtʃ', tags: ['教育'] },
+     { id: 236, word: 'college', meaning: '学院；大学', pos: 'n.', ipa: 'ˈkɒl.ɪdʒ', tags: ['教育'] },
+     { id: 237, word: 'composition', meaning: '作文', pos: 'n.', ipa: 'ˌkɒm.pəˈzɪʃ.ən', tags: ['教育'] },
+     { id: 238, word: 'course', meaning: '课程', pos: 'n.', ipa: 'kɔːs', tags: ['教育'] },
+     { id: 239, word: 'curriculum', meaning: '课程体系', pos: 'n.', ipa: 'kəˈrɪk.jə.ləm', tags: ['教育'] },
+     { id: 240, word: 'degree', meaning: '学位', pos: 'n.', ipa: 'dɪˈɡriː', tags: ['教育'] },
+     { id: 241, word: 'desk', meaning: '书桌', pos: 'n.', ipa: 'desk', tags: ['教育'] },
+     { id: 242, word: 'dictionary', meaning: '词典', pos: 'n.', ipa: 'ˈdɪk.ʃən.ər.i', tags: ['教育'] },
+     { id: 243, word: 'diploma', meaning: '文凭', pos: 'n.', ipa: 'dɪˈpləʊ.mə', tags: ['教育'] },
+     { id: 244, word: 'drama', meaning: '戏剧', pos: 'n.', ipa: 'ˈdrɑː.mə', tags: ['教育'] },
+     { id: 245, word: 'economics', meaning: '经济学', pos: 'n.', ipa: 'ˌiː.kəˈnɒm.ɪks', tags: ['教育'] },
+     { id: 246, word: 'elementary', meaning: '初级的', pos: 'adj.', ipa: 'ˌel.ɪˈmen.tər.i', tags: ['教育'] },
+     { id: 247, word: 'essay', meaning: '文章；短文', pos: 'n.', ipa: 'ˈes.eɪ', tags: ['教育'] },
+     { id: 248, word: 'geography', meaning: '地理', pos: 'n.', ipa: 'dʒiˈɒɡ.rə.fi', tags: ['教育'] },
+     { id: 249, word: 'graduate', meaning: '毕业生；毕业', pos: 'n., v.', ipa: 'ˈɡrædʒ.u.ət', tags: ['教育'] },
+     { id: 250, word: 'handwriting', meaning: '书法；笔迹', pos: 'n.', ipa: 'ˈhændˌraɪ.tɪŋ', tags: ['教育'] },
+     { id: 251, word: 'history', meaning: '历史', pos: 'n.', ipa: 'ˈhɪs.tər.i', tags: ['教育'] },
+     { id: 252, word: 'homework', meaning: '家庭作业', pos: 'n.', ipa: 'ˈhəʊm.wɜːk', tags: ['教育'] },
+     { id: 253, word: 'information', meaning: '信息', pos: 'n.', ipa: 'ˌɪn.fəˈmeɪ.ʃən', tags: ['教育'] },
+     { id: 254, word: 'instructions', meaning: '指示；说明', pos: 'n.', ipa: 'ɪnˈstrʌk.ʃənz', tags: ['教育'] },
+     { id: 255, word: 'instructor', meaning: '指导员；教练', pos: 'n.', ipa: 'ɪnˈstrʌk.tər', tags: ['教育'] },
+     { id: 256, word: 'intermediate', meaning: '中级的', pos: 'adj.', ipa: 'ˌɪn.təˈmiː.di.ət', tags: ['教育'] },
+     { id: 257, word: 'know', meaning: '知道；了解', pos: 'v.', ipa: 'nəʊ', tags: ['教育'] },
+     { id: 258, word: 'laboratory', meaning: '实验室', pos: 'n.', ipa: 'ləˈbɒr.ə.tər.i', tags: ['教育'] },
+     { id: 259, word: 'language', meaning: '语言', pos: 'n.', ipa: 'ˈlæŋ.ɡwɪdʒ', tags: ['教育'] },
+     { id: 260, word: 'learn', meaning: '学习', pos: 'v.', ipa: 'lɜːn', tags: ['教育'] },
+     { id: 261, word: 'lesson', meaning: '课', pos: 'n.', ipa: 'ˈles.ən', tags: ['教育'] },
+     { id: 262, word: 'level', meaning: '水平；级别', pos: 'n.', ipa: 'ˈlev.əl', tags: ['教育'] },
+     { id: 263, word: 'library', meaning: '图书馆', pos: 'n.', ipa: 'ˈlaɪ.brər.i', tags: ['教育'] },
+     { id: 264, word: 'mark', meaning: '分数；记号', pos: 'n.', ipa: 'mɑːk', tags: ['教育'] },
+     { id: 265, word: 'mathematics', meaning: '数学', pos: 'n.', ipa: 'ˌmæθˈmæt.ɪks', tags: ['教育'] },
+     { id: 266, word: 'maths', meaning: '数学', pos: 'n.', ipa: 'mæθs', tags: ['教育'] },
+     { id: 267, word: 'music', meaning: '音乐', pos: 'n.', ipa: 'ˈmjuː.zɪk', tags: ['教育'] },
+     { id: 268, word: 'nature studies', meaning: '自然课', pos: 'n.', ipa: 'ˈneɪ.tʃə ˈstʌd.iz', tags: ['教育'] },
+     { id: 269, word: 'note', meaning: '笔记', pos: 'n.', ipa: 'nəʊt', tags: ['教育'] },
+     { id: 270, word: 'notice board', meaning: '布告栏', pos: 'n.', ipa: 'ˈnəʊ.tɪs ˌbɔːd', tags: ['教育'] },
+     { id: 271, word: 'pencil case', meaning: '铅笔盒', pos: 'n.', ipa: 'ˈpen.səl ˌkeɪs', tags: ['教育'] },
+     { id: 272, word: 'photography', meaning: '摄影', pos: 'n.', ipa: 'fəˈtɒɡ.rə.fi', tags: ['教育'] },
+     { id: 273, word: 'physics', meaning: '物理', pos: 'n.', ipa: 'ˈfɪz.ɪks', tags: ['教育'] },
+     { id: 274, word: 'practice', meaning: '练习', pos: 'n.', ipa: 'ˈpræk.tɪs', tags: ['教育'] },
+     { id: 275, word: 'practise', meaning: '练习', pos: 'v.', ipa: 'ˈpræk.tɪs', tags: ['教育'] },
+     { id: 276, word: 'primary school', meaning: '小学', pos: 'n.', ipa: 'ˈpraɪ.mə.ri ˌskuːl', tags: ['教育'] },
+     { id: 277, word: 'project', meaning: '项目；课题', pos: 'n.', ipa: 'ˈprɒdʒ.ekt', tags: ['教育'] },
+     { id: 278, word: 'pupil', meaning: '小学生', pos: 'n.', ipa: 'ˈpjuː.pəl', tags: ['教育'] },
+     { id: 279, word: 'qualification', meaning: '资格；学历', pos: 'n.', ipa: 'ˌkwɒl.ɪ.fɪˈkeɪ.ʃən', tags: ['教育'] },
+     { id: 280, word: 'read', meaning: '阅读', pos: 'v.', ipa: 'riːd', tags: ['教育'] },
+     { id: 281, word: 'register', meaning: '登记；注册', pos: 'v.', ipa: 'ˈredʒ.ɪ.stər', tags: ['教育'] },
+     { id: 282, word: 'remember', meaning: '记得', pos: 'v.', ipa: 'rɪˈmem.bər', tags: ['教育'] },
+     { id: 283, word: 'research', meaning: '研究', pos: 'n., v.', ipa: 'rɪˈsɜːtʃ', tags: ['教育'] },
+     { id: 284, word: 'rubber', meaning: '橡皮', pos: 'n.', ipa: 'ˈrʌb.ər', tags: ['教育'] },
+     { id: 285, word: 'ruler', meaning: '尺子', pos: 'n.', ipa: 'ˈruː.lər', tags: ['教育'] },
+     { id: 286, word: 'school', meaning: '学校', pos: 'n.', ipa: 'skuːl', tags: ['教育'] },
+     { id: 287, word: 'science', meaning: '科学', pos: 'n.', ipa: 'ˈsaɪ.əns', tags: ['教育'] },
+     { id: 288, word: 'secondary school', meaning: '中学', pos: 'n.', ipa: 'ˈsek.ən.dri ˌskuːl', tags: ['教育'] },
+     { id: 289, word: 'student', meaning: '学生', pos: 'n.', ipa: 'ˈstjuː.dənt', tags: ['教育'] },
+     { id: 290, word: 'studies', meaning: '学业；研究', pos: 'n.', ipa: 'ˈstʌd.iz', tags: ['教育'] },
+     { id: 291, word: 'study', meaning: '学习；研究', pos: 'v.', ipa: 'ˈstʌd.i', tags: ['教育'] },
+     { id: 292, word: 'subject', meaning: '科目', pos: 'n.', ipa: 'ˈsʌb.dʒekt', tags: ['教育'] },
+     { id: 293, word: 'teach', meaning: '教', pos: 'v.', ipa: 'tiːtʃ', tags: ['教育'] },
+     { id: 294, word: 'teacher', meaning: '教师', pos: 'n.', ipa: 'ˈtiː.tʃər', tags: ['教育'] },
+     { id: 295, word: 'technology', meaning: '技术', pos: 'n.', ipa: 'tekˈnɒl.ə.dʒi', tags: ['教育'] },
+     { id: 296, word: 'term', meaning: '学期', pos: 'n.', ipa: 'tɜːm', tags: ['教育'] },
+     { id: 297, word: 'test', meaning: '测试；考试', pos: 'n.', ipa: 'test', tags: ['教育'] },
+     { id: 298, word: 'university', meaning: '大学', pos: 'n.', ipa: 'ˌjuː.nɪˈvɜː.sə.ti', tags: ['教育'] },
+     { id: 299, word: 'act', meaning: '表演', pos: 'v.', ipa: 'ækt', tags: ['娱乐与媒体'] },
+     { id: 300, word: 'action', meaning: '动作；情节', pos: 'n.', ipa: 'ˈæk.ʃən', tags: ['娱乐与媒体'] },
+     { id: 301, word: 'actor', meaning: '男演员', pos: 'n.', ipa: 'ˈæk.tər', tags: ['娱乐与媒体'] },
+     { id: 302, word: 'actress', meaning: '女演员', pos: 'n.', ipa: 'ˈæk.trəs', tags: ['娱乐与媒体'] },
+     { id: 303, word: 'admission', meaning: '入场费；准入', pos: 'n.', ipa: 'ədˈmɪʃ.ən', tags: ['娱乐与媒体'] },
+     { id: 304, word: 'adventure', meaning: '冒险', pos: 'n.', ipa: 'ədˈven.tʃər', tags: ['娱乐与媒体'] },
+     { id: 305, word: 'advert', meaning: '广告', pos: 'n.', ipa: 'ˈæd.vɜːt', tags: ['娱乐与媒体'] },
+     { id: 306, word: 'advertisement', meaning: '广告', pos: 'n.', ipa: 'ədˈvɜː.tɪs.mənt', tags: ['娱乐与媒体'] },
+     { id: 307, word: 'app', meaning: '应用程序', pos: 'n.', ipa: 'æp', tags: ['娱乐与媒体'] },
+     { id: 308, word: 'art', meaning: '艺术；美术', pos: 'n.', ipa: 'ɑːt', tags: ['娱乐与媒体'] },
+     { id: 309, word: 'article', meaning: '文章', pos: 'n.', ipa: 'ˈɑː.tɪ.kəl', tags: ['娱乐与媒体'] },
+     { id: 310, word: 'audience', meaning: '观众', pos: 'n.', ipa: 'ˈɔː.di.əns', tags: ['娱乐与媒体'] },
+     { id: 311, word: 'ballet', meaning: '芭蕾舞', pos: 'n.', ipa: 'ˈbæl.eɪ', tags: ['娱乐与媒体'] },
+     { id: 312, word: 'band', meaning: '乐队', pos: 'n.', ipa: 'bænd', tags: ['娱乐与媒体'] },
+     { id: 313, word: 'bestseller', meaning: '畅销书', pos: 'n.', ipa: 'ˌbestˈsel.ər', tags: ['娱乐与媒体'] },
+     { id: 314, word: 'board game', meaning: '棋盘游戏', pos: 'n.', ipa: 'ˈbɔːd ˌɡeɪm', tags: ['娱乐与媒体'] },
+     { id: 315, word: 'book', meaning: '书', pos: 'n.', ipa: 'bʊk', tags: ['娱乐与媒体'] },
+     { id: 316, word: 'camera', meaning: '相机', pos: 'n.', ipa: 'ˈkæm.rə', tags: ['娱乐与媒体'] },
+     { id: 317, word: 'card', meaning: '卡片；纸牌', pos: 'n.', ipa: 'kɑːd', tags: ['娱乐与媒体'] },
+     { id: 318, word: 'cartoon', meaning: '卡通片', pos: 'n.', ipa: 'kɑːˈtuːn', tags: ['娱乐与媒体'] },
+     { id: 319, word: 'CD', meaning: '光盘', pos: 'n.', ipa: 'ˌsiːˈdiː', tags: ['娱乐与媒体'] },
+     { id: 320, word: 'CD player', meaning: 'CD播放机', pos: 'n.', ipa: 'ˌsiːˈdiː ˌpleɪ.ər', tags: ['娱乐与媒体'] },
+     { id: 321, word: 'celebrity', meaning: '名人', pos: 'n.', ipa: 'səˈleb.rə.ti', tags: ['娱乐与媒体'] },
+     { id: 322, word: 'channel', meaning: '频道', pos: 'n.', ipa: 'ˈtʃæn.əl', tags: ['娱乐与媒体'] },
+     { id: 323, word: 'chat show', meaning: '访谈节目', pos: 'n.', ipa: 'ˈtʃæt ˌʃəʊ', tags: ['娱乐与媒体'] },
+     { id: 324, word: 'chess', meaning: '国际象棋', pos: 'n.', ipa: 'tʃes', tags: ['娱乐与媒体'] },
+     { id: 325, word: 'cinema', meaning: '电影院', pos: 'n.', ipa: 'ˈsɪn.ə.mə', tags: ['娱乐与媒体'] },
+     { id: 326, word: 'circus', meaning: '马戏团', pos: 'n.', ipa: 'ˈsɜː.kəs', tags: ['娱乐与媒体'] },
+     { id: 327, word: 'classical', meaning: '古典的', pos: 'adj.', ipa: 'ˈklæs.ɪ.kəl', tags: ['娱乐与媒体'] },
+     { id: 328, word: 'comedy', meaning: '喜剧', pos: 'n.', ipa: 'ˈkɒm.ə.di', tags: ['娱乐与媒体'] },
+     { id: 329, word: 'comic', meaning: '漫画', pos: 'n.', ipa: 'ˈkɒm.ɪk', tags: ['娱乐与媒体'] },
+     { id: 330, word: 'competition', meaning: '比赛', pos: 'n.', ipa: 'ˌkɒm.pəˈtɪʃ.ən', tags: ['娱乐与媒体'] },
+     { id: 331, word: 'concert', meaning: '音乐会', pos: 'n.', ipa: 'ˈkɒn.sət', tags: ['娱乐与媒体'] },
+     { id: 332, word: 'dance', meaning: '舞蹈；跳舞', pos: 'n., v.', ipa: 'dɑːns', tags: ['娱乐与媒体'] },
+     { id: 333, word: 'dancer', meaning: '舞者', pos: 'n.', ipa: 'ˈdɑːn.sər', tags: ['娱乐与媒体'] },
+     { id: 334, word: 'disc', meaning: '唱片；光盘', pos: 'n.', ipa: 'dɪsk', tags: ['娱乐与媒体'] },
+     { id: 335, word: 'disc jockey', meaning: '唱片骑师', pos: 'n.', ipa: 'ˈdɪsk ˌdʒɒk.i', tags: ['娱乐与媒体'] },
+     { id: 336, word: 'disco', meaning: '迪斯科', pos: 'n.', ipa: 'ˈdɪs.kəʊ', tags: ['娱乐与媒体'] },
+     { id: 337, word: 'disk', meaning: '磁盘', pos: 'n.', ipa: 'dɪsk', tags: ['娱乐与媒体'] },
+     { id: 338, word: 'display', meaning: '展示；陈列', pos: 'n., v.', ipa: 'dɪˈspleɪ', tags: ['娱乐与媒体'] },
+     { id: 339, word: 'DJ', meaning: 'DJ', pos: 'n.', ipa: 'ˌdiːˈdʒeɪ', tags: ['娱乐与媒体'] },
+     { id: 340, word: 'documentary', meaning: '纪录片', pos: 'n.', ipa: 'ˌdɒk.jəˈmen.tər.i', tags: ['娱乐与媒体'] },
+     { id: 341, word: 'drama', meaning: '戏剧', pos: 'n.', ipa: 'ˈdrɑː.mə', tags: ['娱乐与媒体'] },
+     { id: 342, word: 'draw', meaning: '画', pos: 'v.', ipa: 'drɔː', tags: ['娱乐与媒体'] },
+     { id: 343, word: 'drawing', meaning: '图画', pos: 'n.', ipa: 'ˈdrɔː.ɪŋ', tags: ['娱乐与媒体'] },
+     { id: 344, word: 'DVD', meaning: 'DVD', pos: 'n.', ipa: 'ˌdiː.viːˈdiː', tags: ['娱乐与媒体'] },
+     { id: 345, word: 'DVD player', meaning: 'DVD播放机', pos: 'n.', ipa: 'ˌdiː.viːˈdiː ˌpleɪ.ər', tags: ['娱乐与媒体'] },
+     { id: 346, word: 'entrance', meaning: '入口', pos: 'n.', ipa: 'ˈen.trəns', tags: ['娱乐与媒体'] },
+     { id: 347, word: 'episode', meaning: '（剧集的）一集', pos: 'n.', ipa: 'ˈep.ɪ.səʊd', tags: ['娱乐与媒体'] },
+     { id: 348, word: 'exhibition', meaning: '展览', pos: 'n.', ipa: 'ˌek.sɪˈbɪʃ.ən', tags: ['娱乐与媒体'] },
+     { id: 349, word: 'exit', meaning: '出口', pos: 'n.', ipa: 'ˈek.sɪt', tags: ['娱乐与媒体'] },
+     { id: 350, word: 'festival', meaning: '节日', pos: 'n.', ipa: 'ˈfes.tɪ.vəl', tags: ['娱乐与媒体'] },
+     { id: 351, word: 'film', meaning: '电影', pos: 'n.', ipa: 'fɪlm', tags: ['娱乐与媒体'] },
+     { id: 352, word: 'film maker', meaning: '电影制作人', pos: 'n.', ipa: 'ˈfɪlmˌmeɪ.kər', tags: ['娱乐与媒体'] },
+     { id: 353, word: 'film star', meaning: '电影明星', pos: 'n.', ipa: 'ˈfɪlm ˌstɑːr', tags: ['娱乐与媒体'] },
+     { id: 354, word: 'fireworks', meaning: '烟花', pos: 'n.', ipa: 'ˈfaɪə.wɜːks', tags: ['娱乐与媒体'] },
+     { id: 355, word: 'folk music', meaning: '民间音乐', pos: 'n.', ipa: 'ˈfəʊk ˌmjuː.zɪk', tags: ['娱乐与媒体'] },
+     { id: 356, word: 'fun', meaning: '乐趣；有趣的', pos: 'n., adj.', ipa: 'fʌn', tags: ['娱乐与媒体'] },
+     { id: 357, word: 'go out', meaning: '外出（娱乐）', pos: 'phr v.', ipa: 'ɡəʊ aʊt', tags: ['娱乐与媒体'] },
+     { id: 358, word: 'group', meaning: '团体；乐队', pos: 'n.', ipa: 'ɡruːp', tags: ['娱乐与媒体'] },
+     { id: 359, word: 'guitar', meaning: '吉他', pos: 'n.', ipa: 'ɡɪˈtɑːr', tags: ['娱乐与媒体'] },
+     { id: 360, word: 'guitarist', meaning: '吉他手', pos: 'n.', ipa: 'ɡɪˈtɑː.rɪst', tags: ['娱乐与媒体'] },
+     { id: 361, word: 'headline', meaning: '标题', pos: 'n.', ipa: 'ˈhed.laɪn', tags: ['娱乐与媒体'] },
+     { id: 362, word: 'headphones', meaning: '耳机', pos: 'n.', ipa: 'ˈhed.fəʊnz', tags: ['娱乐与媒体'] },
+     { id: 363, word: 'hero', meaning: '英雄；男主角', pos: 'n.', ipa: 'ˈhɪə.rəʊ', tags: ['娱乐与媒体'] },
+     { id: 364, word: 'heroine', meaning: '女英雄；女主角', pos: 'n.', ipa: 'ˈher.əʊ.ɪn', tags: ['娱乐与媒体'] },
+     { id: 365, word: 'hip hop', meaning: '嘻哈音乐', pos: 'n.', ipa: 'ˈhɪp.hɒp', tags: ['娱乐与媒体'] },
+     { id: 366, word: 'hit song', meaning: '热门歌曲', pos: 'n.', ipa: 'hɪt sɒŋ', tags: ['娱乐与媒体'] },
+     { id: 367, word: 'horror', meaning: '恐怖', pos: 'adj., n.', ipa: 'ˈhɒr.ər', tags: ['娱乐与媒体'] },
+     { id: 368, word: 'humour', meaning: '幽默', pos: 'n.', ipa: 'ˈhjuː.mər', tags: ['娱乐与媒体'] },
+     { id: 369, word: 'instrument', meaning: '乐器', pos: 'n.', ipa: 'ˈɪn.strə.mənt', tags: ['娱乐与媒体'] },
+     { id: 370, word: 'interval', meaning: '幕间休息', pos: 'n.', ipa: 'ˈɪn.tə.vəl', tags: ['娱乐与媒体'] },
+     { id: 371, word: 'interview', meaning: '采访', pos: 'n., v.', ipa: 'ˈɪn.tə.vjuː', tags: ['娱乐与媒体'] },
+     { id: 372, word: 'interviewer', meaning: '采访者', pos: 'n.', ipa: 'ˈɪn.tə.vjuː.ər', tags: ['娱乐与媒体'] },
+     { id: 373, word: 'jazz music', meaning: '爵士乐', pos: 'n.', ipa: 'dʒæz', tags: ['娱乐与媒体'] },
+     { id: 374, word: 'journalist', meaning: '记者', pos: 'n.', ipa: 'ˈdʒɜː.nə.lɪst', tags: ['娱乐与媒体'] },
+     { id: 375, word: 'keyboard', meaning: '键盘（乐器）', pos: 'n.', ipa: 'ˈkiː.bɔːd', tags: ['娱乐与媒体'] },
+     { id: 376, word: 'laugh', meaning: '笑', pos: 'v., n.', ipa: 'lɑːf', tags: ['娱乐与媒体'] },
+     { id: 377, word: 'listen to', meaning: '听', pos: 'phr v.', ipa: 'ˈlɪs.ən tuː', tags: ['娱乐与媒体'] },
+     { id: 378, word: 'look at', meaning: '看', pos: 'phr v.', ipa: 'lʊk æt', tags: ['娱乐与媒体'] },
+     { id: 379, word: 'magazine', meaning: '杂志', pos: 'n.', ipa: 'ˌmæɡ.əˈziːn', tags: ['娱乐与媒体'] },
+     { id: 380, word: 'magic', meaning: '魔术', pos: 'n., adj.', ipa: 'ˈmædʒ.ɪk', tags: ['娱乐与媒体'] },
+     { id: 381, word: 'museum', meaning: '博物馆', pos: 'n.', ipa: 'mjuːˈziː.əm', tags: ['娱乐与媒体'] },
+     { id: 382, word: 'music', meaning: '音乐', pos: 'n.', ipa: 'ˈmjuː.zɪk', tags: ['娱乐与媒体'] },
+     { id: 383, word: 'musician', meaning: '音乐家', pos: 'n.', ipa: 'mjuːˈzɪʃ.ən', tags: ['娱乐与媒体'] },
+     { id: 384, word: 'news', meaning: '新闻', pos: 'n.', ipa: 'njuːz', tags: ['娱乐与媒体'] },
+     { id: 385, word: 'newspaper', meaning: '报纸', pos: 'n.', ipa: 'ˈnjuːzˌpeɪ.pər', tags: ['娱乐与媒体'] },
+     { id: 386, word: 'opera', meaning: '歌剧', pos: 'n.', ipa: 'ˈɒp.ər.ə', tags: ['娱乐与媒体'] },
+     { id: 387, word: 'orchestra', meaning: '管弦乐队', pos: 'n.', ipa: 'ˈɔː.kɪ.strə', tags: ['娱乐与媒体'] },
+     { id: 388, word: 'paint', meaning: '绘画；颜料', pos: 'v., n.', ipa: 'peɪnt', tags: ['娱乐与媒体'] },
+     { id: 389, word: 'painter', meaning: '画家', pos: 'n.', ipa: 'ˈpeɪn.tər', tags: ['娱乐与媒体'] },
+     { id: 390, word: 'perform', meaning: '表演', pos: 'v.', ipa: 'pəˈfɔːm', tags: ['娱乐与媒体'] },
+     { id: 391, word: 'performance', meaning: '表演；演出', pos: 'n.', ipa: 'pəˈfɔː.məns', tags: ['娱乐与媒体'] },
+     { id: 392, word: 'performer', meaning: '表演者', pos: 'n.', ipa: 'pəˈfɔː.mər', tags: ['娱乐与媒体'] },
+     { id: 393, word: 'play', meaning: '戏剧；玩；演奏', pos: 'n., v.', ipa: 'pleɪ', tags: ['娱乐与媒体'] },
+     { id: 394, word: 'plot', meaning: '情节', pos: 'n.', ipa: 'plɒt', tags: ['娱乐与媒体'] },
+     { id: 395, word: 'podcast', meaning: '播客', pos: 'n.', ipa: 'ˈpɒd.kɑːst', tags: ['娱乐与媒体'] },
+     { id: 396, word: 'poem', meaning: '诗', pos: 'n.', ipa: 'ˈpəʊ.ɪm', tags: ['娱乐与媒体'] },
+     { id: 397, word: 'pop music', meaning: '流行音乐', pos: 'n.', ipa: 'pɒp', tags: ['娱乐与媒体'] },
+     { id: 398, word: 'presenter', meaning: '主持人', pos: 'n.', ipa: 'prɪˈzen.tər', tags: ['娱乐与媒体'] },
+     { id: 399, word: 'production', meaning: '制作；作品', pos: 'n.', ipa: 'prəˈdʌk.ʃən', tags: ['娱乐与媒体'] },
+     { id: 400, word: 'programme', meaning: '节目', pos: 'n.', ipa: 'ˈprəʊ.ɡræm', tags: ['娱乐与媒体'] },
+     { id: 401, word: 'quiz', meaning: '测验；智力竞赛', pos: 'n.', ipa: 'kwɪz', tags: ['娱乐与媒体'] },
+     { id: 402, word: 'recording', meaning: '录音', pos: 'n.', ipa: 'rɪˈkɔː.dɪŋ', tags: ['娱乐与媒体'] },
+     { id: 403, word: 'review', meaning: '评论', pos: 'n.', ipa: 'rɪˈvjuː', tags: ['娱乐与媒体'] },
+     { id: 404, word: 'rock music', meaning: '摇滚乐', pos: 'n.', ipa: 'rɒk', tags: ['娱乐与媒体'] },
+     { id: 405, word: 'romantic', meaning: '浪漫的', pos: 'adj.', ipa: 'rəʊˈmæn.tɪk', tags: ['娱乐与媒体'] },
+     { id: 406, word: 'row', meaning: '排', pos: 'n.', ipa: 'raʊ', tags: ['娱乐与媒体'] },
+     { id: 407, word: 'scene', meaning: '场景', pos: 'n.', ipa: 'siːn', tags: ['娱乐与媒体'] },
+     { id: 408, word: 'screen', meaning: '屏幕', pos: 'n.', ipa: 'skriːn', tags: ['娱乐与媒体'] },
+     { id: 409, word: 'selfie', meaning: '自拍', pos: 'n.', ipa: 'ˈsel.fi', tags: ['娱乐与媒体'] },
+     { id: 410, word: 'series', meaning: '系列节目', pos: 'n.', ipa: 'ˈsɪə.riːz', tags: ['娱乐与媒体'] },
+     { id: 411, word: 'soap opera', meaning: '肥皂剧', pos: 'n.', ipa: 'ˈsəʊp ˌɒp.ər.ə', tags: ['娱乐与媒体'] },
+     { id: 412, word: 'soundtrack', meaning: '原声带', pos: 'n.', ipa: 'ˈsaʊnd.træk', tags: ['娱乐与媒体'] },
+     { id: 413, word: 'stage', meaning: '舞台', pos: 'n.', ipa: 'steɪdʒ', tags: ['娱乐与媒体'] },
+     { id: 414, word: 'star', meaning: '明星', pos: 'n.', ipa: 'stɑːr', tags: ['娱乐与媒体'] },
+     { id: 415, word: 'studio', meaning: '演播室；工作室', pos: 'n.', ipa: 'ˈstjuː.di.əʊ', tags: ['娱乐与媒体'] },
+     { id: 416, word: 'talk show', meaning: '脱口秀', pos: 'n.', ipa: 'ˈtɔːk ˌʃəʊ', tags: ['娱乐与媒体'] },
+     { id: 417, word: 'television', meaning: '电视', pos: 'n.', ipa: 'ˈtel.ɪ.vɪʒ.ən', tags: ['娱乐与媒体'] },
+     { id: 418, word: 'thriller', meaning: '惊悚片', pos: 'n.', ipa: 'ˈθrɪl.ər', tags: ['娱乐与媒体'] },
+     { id: 419, word: 'video', meaning: '视频', pos: 'n.', ipa: 'ˈvɪd.i.əʊ', tags: ['娱乐与媒体'] },
+     { id: 420, word: 'bottle bank', meaning: '玻璃瓶回收箱', pos: 'n.', ipa: 'ˈbɒt.əl ˌbæŋk', tags: ['环境'] },
+     { id: 421, word: 'climate change', meaning: '气候变化', pos: 'n.', ipa: 'ˈklaɪ.mət ˌtʃeɪndʒ', tags: ['环境'] },
+     { id: 422, word: 'gas', meaning: '气体；煤气；汽油（美）', pos: 'n.', ipa: 'ɡæs', tags: ['环境'] },
+     { id: 423, word: 'litter', meaning: '垃圾；乱扔垃圾', pos: 'n., v.', ipa: 'ˈlɪt.ər', tags: ['环境'] },
+     { id: 424, word: 'petrol', meaning: '汽油', pos: 'n.', ipa: 'ˈpet.rəl', tags: ['环境'] },
+     { id: 425, word: 'pollution', meaning: '污染', pos: 'n.', ipa: 'pəˈluː.ʃən', tags: ['环境'] },
+     { id: 426, word: 'prohibited', meaning: '被禁止的', pos: 'adj.', ipa: 'prəˈhɪb.ɪ.tɪd', tags: ['环境'] },
+     { id: 427, word: 'public transport', meaning: '公共交通', pos: 'n.', ipa: 'ˌpʌb.lɪk ˈtræn.spɔːt', tags: ['环境'] },
+     { id: 428, word: 'recycle', meaning: '回收利用', pos: 'v.', ipa: 'ˌriːˈsaɪ.kəl', tags: ['环境'] },
+     { id: 429, word: 'recycled', meaning: '再生的；回收利用的', pos: 'adj.', ipa: 'ˌriːˈsaɪ.kəld', tags: ['环境'] },
+     { id: 430, word: 'recycling', meaning: '回收利用', pos: 'n.', ipa: 'ˌriːˈsaɪ.klɪŋ', tags: ['环境'] },
+     { id: 431, word: 'rubbish', meaning: '垃圾；废物', pos: 'n.', ipa: 'ˈrʌb.ɪʃ', tags: ['环境'] },
+     { id: 432, word: 'rubbish bin', meaning: '垃圾箱', pos: 'n.', ipa: 'ˈrʌb.ɪʃ ˌbɪn', tags: ['环境'] },
+     { id: 433, word: 'traffic', meaning: '交通', pos: 'n.', ipa: 'ˈtræf.ɪk', tags: ['环境'] },
+     { id: 434, word: 'traffic jam', meaning: '交通堵塞', pos: 'n.', ipa: 'ˈtræf.ɪk ˌdʒæm', tags: ['环境'] },
+     { id: 435, word: 'volunteer', meaning: '志愿者；自愿做', pos: 'n., v.', ipa: 'ˌvɒl.ənˈtɪər', tags: ['环境'] },
+     { id: 436, word: 'waste', meaning: '浪费；废物；滥用', pos: 'n., v., adj.', ipa: 'weɪst', tags: ['环境'] }
+  ];
+
+  // --- State ---
+  const [items, setItems] = useState(() => {
+    try {
+      const saved = localStorage.getItem('dictation_items');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0 && parsed[0].id) {
+           return parsed;
+        }
+      }
+    } catch (e) {
+      console.error("Failed to load data, resetting to initialData", e);
+    }
+    return initialData;
+  });
+  
+  const [mistakeRecords, setMistakeRecords] = useState(() => {
+    try {
+      const saved = localStorage.getItem('dictation_mistake_records');
+      return saved ? JSON.parse(saved) : {};
+    } catch (e) {
+      return {};
+    }
+  });
+
+  const [view, setView] = useState('browse'); 
+  const [selectedTag, setSelectedTag] = useState('全部'); 
+  
+  const [practiceQueue, setPracticeQueue] = useState([]);
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [userInput, setUserInput] = useState('');
+  const [showAnswer, setShowAnswer] = useState(false);
+  const [results, setResults] = useState({ correct: [], wrong: [] });
+  const [practiceMode, setPracticeMode] = useState('mixed'); 
+  
+  const [feedback, setFeedback] = useState(null);
+
+  const [isAdding, setIsAdding] = useState(false);
+  const [newItem, setNewItem] = useState({ word: '', meaning: '', pos: '', ipa: '', tags: '' });
+
+  // --- Effects: 持久化 ---
+  useEffect(() => {
+    localStorage.setItem('dictation_items', JSON.stringify(items));
+  }, [items]);
+
+  useEffect(() => {
+    localStorage.setItem('dictation_mistake_records', JSON.stringify(mistakeRecords));
+  }, [mistakeRecords]);
+
+  // --- 核心逻辑 ---
+  const allTags = useMemo(() => {
+    const tags = new Set();
+    items.forEach(item => {
+      item.tags.forEach(tag => tags.add(tag));
+    });
+    return Array.from(tags).sort();
+  }, [items]);
+
+  const handleResetData = () => {
+    if (window.confirm("确定要重置所有数据吗？这将清空错题记录并恢复初始词库。")) {
+      localStorage.removeItem('dictation_items');
+      localStorage.removeItem('dictation_mistake_records');
+      window.location.reload();
+    }
+  };
+
+  const startPractice = (mode = 'comprehensive', specificTag = null) => {
+    let queue = [];
+
+    if (mode === 'category' && specificTag) {
+      queue = items.filter(item => item.tags.includes(specificTag));
+    } else if (mode === 'mistakes') {
+      const now = Date.now();
+      const allMistakeIds = Object.keys(mistakeRecords);
+      const dueIds = allMistakeIds.filter(id => mistakeRecords[id].nextReview <= now);
+      const targetIds = dueIds.length > 0 ? dueIds : allMistakeIds;
+      
+      queue = items.filter(item => targetIds.includes(String(item.id)));
+      if (dueIds.length > 0) {
+         queue.sort((a, b) => mistakeRecords[a.id].nextReview - mistakeRecords[b.id].nextReview);
+      }
+    } else {
+      queue = [...items]; 
+    }
+
+    if (queue.length === 0) {
+      if (mode === 'mistakes') {
+        alert("太棒了！目前没有错题记录。");
+      } else {
+        alert("该列表下没有单词。");
+      }
+      return;
+    }
+
+    if (mode !== 'mistakes') {
+      for (let i = queue.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [queue[i], queue[j]] = [queue[j], queue[i]];
+      }
+    }
+
+    setPracticeQueue(queue);
+    setCurrentIndex(0);
+    setResults({ correct: [], wrong: [] });
+    setView('practice');
+    setPracticeMode(mode);
+    setShowAnswer(false);
+    setUserInput('');
+    setFeedback(null); // 重置反馈
+  };
+
+  const retryMistakes = () => {
+    setPracticeQueue(results.wrong);
+    setCurrentIndex(0);
+    setResults({ correct: [], wrong: [] });
+    setView('practice');
+    setUserInput('');
+    setShowAnswer(false);
+    setFeedback(null);
+  };
+
+  // 处理下一步
+  const handleNext = () => {
+    setFeedback(null);
+    if (currentIndex < practiceQueue.length - 1) {
+      setCurrentIndex(currentIndex + 1);
+      setUserInput('');
+      setShowAnswer(false);
+    } else {
+      setView('result');
+    }
+  };
+
+  const submitAnswer = (isCorrectMarked = null) => {
+    const currentItem = practiceQueue[currentIndex];
+    
+    let isCorrect = false;
+    if (isCorrectMarked !== null) {
+      isCorrect = isCorrectMarked;
+    } else {
+      isCorrect = userInput.trim().toLowerCase() === currentItem.word.toLowerCase();
+    }
+
+    const newResults = { ...results };
+    
+    let nextReviewStr = '立即';
+    let newStage = 0;
+    const record = mistakeRecords[currentItem.id] || { stage: 0, nextReview: 0 };
+
+    if (isCorrect) {
+       if (mistakeRecords[currentItem.id]) {
+          newStage = record.stage + 1;
+          if (newStage >= MEMORY_INTERVALS.length) {
+             nextReviewStr = "已毕业！";
+          } else {
+             const nextReviewInterval = MEMORY_INTERVALS[newStage];
+             nextReviewStr = formatTimeLeft(Date.now() + nextReviewInterval);
+          }
+       } else {
+          nextReviewStr = "未收录"; 
+       }
+    } else {
+       nextReviewStr = "立即";
+    }
+
+    setFeedback({
+      isCorrect,
+      correctWord: currentItem.word,
+      nextReviewStr
+    });
+
+    setMistakeRecords(prev => {
+      let nextReview = Date.now();
+      let newRecords = { ...prev };
+
+      if (isCorrect) {
+        newResults.correct.push(currentItem);
+        
+        if (prev[currentItem.id]) {
+           newStage = record.stage + 1;
+           if (newStage >= MEMORY_INTERVALS.length) {
+             delete newRecords[currentItem.id];
+           } else {
+             nextReview = Date.now() + MEMORY_INTERVALS[newStage];
+             newRecords[currentItem.id] = { stage: newStage, nextReview };
+           }
+        }
+      } else {
+        newResults.wrong.push({ ...currentItem, userInputs: userInput });
+        
+        newStage = 0;
+        nextReview = Date.now() + MEMORY_INTERVALS[0]; 
+        newRecords[currentItem.id] = { stage: newStage, nextReview };
+      }
+      
+      return newRecords;
+    });
+
+    setResults(newResults);
+  };
+
+  const handleAddItem = () => {
+    if (!newItem.word || !newItem.meaning) return;
+    
+    const tagsArray = newItem.tags
+      .split(/[,，\s]+/)
+      .filter(t => t.trim() !== '')
+      .map(t => t.trim());
+
+    if (tagsArray.length === 0) tagsArray.push('未分类');
+
+    const newItemObj = {
+      id: Date.now(),
+      word: newItem.word.trim(),
+      meaning: newItem.meaning.trim(),
+      pos: newItem.pos.trim(),
+      ipa: newItem.ipa.trim(),
+      tags: tagsArray
+    };
+
+    setItems([...items, newItemObj]);
+    setNewItem({ word: '', meaning: '', pos: '', ipa: '', tags: '' });
+  };
+
+  const deleteItem = (id) => {
+    setItems(items.filter(item => item.id !== id));
+    setMistakeRecords(prev => {
+      const newRecs = {...prev};
+      delete newRecs[id];
+      return newRecs;
+    });
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-100 text-slate-800 font-sans selection:bg-blue-100">
+      <div className="max-w-5xl mx-auto px-4 py-8">
+        {view === 'browse' && (
+          <BrowseView 
+            items={items}
+            mistakeRecords={mistakeRecords}
+            selectedTag={selectedTag}
+            setSelectedTag={setSelectedTag}
+            allTags={allTags}
+            startPractice={startPractice}
+            deleteItem={deleteItem}
+            isAdding={isAdding}
+            setIsAdding={setIsAdding}
+            newItem={newItem}
+            setNewItem={setNewItem}
+            handleAddItem={handleAddItem}
+            handleResetData={handleResetData}
+          />
+        )}
+        {view === 'practice' && (
+          <PracticeView 
+            practiceQueue={practiceQueue}
+            currentIndex={currentIndex}
+            userInput={userInput}
+            setUserInput={setUserInput}
+            submitAnswer={submitAnswer}
+            handleNext={handleNext}
+            feedback={feedback}
+            showAnswer={showAnswer}
+            setShowAnswer={setShowAnswer}
+            setView={setView}
+            practiceMode={practiceMode}
+          />
+        )}
+        {view === 'result' && (
+          <ResultView 
+            results={results}
+            setView={setView}
+            startPractice={startPractice}
+            retryMistakes={retryMistakes}
+          />
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default App;
